@@ -147,13 +147,15 @@ def build_headers(domain: str, region_id: str, check_in: date, check_out: date,
 # --------------------------------------------------------------------------- #
 # Fetch
 # --------------------------------------------------------------------------- #
-def _scrapedo_params(target_url: str) -> dict:
+def _scrapedo_params(target_url: str, site: Optional[dict] = None) -> dict:
     params = {"token": config.SCRAPEDO_TOKEN, "url": target_url}
     if config.SCRAPEDO_SUPER:
         params["super"] = "true"
     if config.SCRAPEDO_CUSTOM_HEADERS:
         params["customHeaders"] = "true"
-    if config.SCRAPEDO_GEO_CODE:
+    if config.SCRAPEDO_GEO_PER_DOMAIN and site and site.get("geo"):
+        params["geoCode"] = site["geo"]
+    elif config.SCRAPEDO_GEO_CODE:
         params["geoCode"] = config.SCRAPEDO_GEO_CODE
     return params
 
@@ -171,7 +173,7 @@ def _extract(body) -> dict:
     return item
 
 
-def fetch_pl_raw(domain: str, payload: list[dict], headers: dict) -> dict:
+def fetch_pl_raw(domain: str, payload: list[dict], headers: dict, site: Optional[dict] = None) -> dict:
     if not config.SCRAPEDO_TOKEN:
         raise ScrapeError("SCRAPEDO_TOKEN .env mein set nahi hai", 500)
 
@@ -183,7 +185,7 @@ def fetch_pl_raw(domain: str, payload: list[dict], headers: dict) -> dict:
         try:
             resp = requests.post(
                 config.SCRAPEDO_URL,
-                params=_scrapedo_params(target),
+                params=_scrapedo_params(target, site),
                 headers=headers,
                 json=payload,
                 timeout=config.REQUEST_TIMEOUT,
@@ -226,16 +228,16 @@ def get_pl(
     region_name: Optional[str] = None,
     domain: Optional[str] = None,
 ) -> dict:
-    domain = (domain or config.DEFAULT_DOMAIN).lower().lstrip(".")
-    site = config.SITES.get(domain)
-    if not site:
-        raise ScrapeError(f"Unsupported domain '{domain}'. Allowed: {list(config.SITES)}", 400)
+    try:
+        domain, site = config.resolve_domain(domain)
+    except ValueError as e:
+        raise ScrapeError(str(e), 400)
 
     payload = build_payload(site, region_id, check_in, check_out, adults, rooms,
                             children_ages or [], page, sort, star, region_name)
     headers = build_headers(domain, region_id, check_in, check_out, adults, rooms, sort, region_name)
 
-    hotels = fetch_pl_raw(domain, payload, headers)
+    hotels = fetch_pl_raw(domain, payload, headers, site)
 
     summary = hotels["data"]["propertySearch"].get("summary") or {}
     total = int(summary.get("matchedPropertiesSize") or 0)

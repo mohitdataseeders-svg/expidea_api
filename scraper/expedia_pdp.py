@@ -196,32 +196,33 @@ def _with_retries(name: str, fn):
     raise ScrapeError(f"{name}: all {config.MAX_RETRIES} attempts failed. Last error: {last_err}")
 
 
-def fetch_html(hotel_url: str) -> str:
+def fetch_html(hotel_url: str, hotel_id: str = "", site: Optional[dict] = None) -> str:
     def once():
         resp = requests.get(
             config.SCRAPEDO_URL,
-            params=_scrapedo_params(hotel_url),
+            params=_scrapedo_params(hotel_url, site),
             headers=build_html_headers(),
             timeout=config.REQUEST_TIMEOUT,
         )
         if resp.status_code != 200:
             raise ScrapeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
         html = resp.text
-        # Asli hotel page mein Apollo state hota hai; block/captcha page mein nahi
-        if "__APOLLO_STATE__" not in html or "Hotel-Information" not in html:
+        # Asli hotel page mein Apollo state + hotel id hota hai; block/captcha page mein nahi.
+        # (URL ka last part domain ke hisaab se badalta hai: .de par "Hotel-Beschreibung", isliye wo check nahi karte)
+        if "__APOLLO_STATE__" not in html or (hotel_id and f".h{hotel_id}." not in html):
             raise ScrapeError(f"Not a hotel page (probably blocked), {len(html)} chars")
         return html
 
     return _with_retries("PDP html", once)
 
 
-def fetch_graphql(domain: str, payload: list[dict], headers: dict) -> list[dict]:
+def fetch_graphql(domain: str, payload: list[dict], headers: dict, site: Optional[dict] = None) -> list[dict]:
     target = f"https://www.expedia.{domain}/graphql"
 
     def once():
         resp = requests.post(
             config.SCRAPEDO_URL,
-            params=_scrapedo_params(target),
+            params=_scrapedo_params(target, site),
             headers=headers,
             json=payload,
             timeout=config.REQUEST_TIMEOUT,
@@ -259,10 +260,10 @@ def get_pdp(
     if not config.SCRAPEDO_TOKEN:
         raise ScrapeError("SCRAPEDO_TOKEN .env mein set nahi hai", 500)
 
-    domain = (domain or config.DEFAULT_DOMAIN).lower().lstrip(".")
-    site = config.SITES.get(domain)
-    if not site:
-        raise ScrapeError(f"Unsupported domain '{domain}'. Allowed: {list(config.SITES)}", 400)
+    try:
+        domain, site = config.resolve_domain(domain)
+    except ValueError as e:
+        raise ScrapeError(str(e), 400)
 
     ages = children_ages or []
     hotel_url = build_hotel_url(domain, hotel_id, check_in, check_out, adults, rooms, ages)
@@ -271,8 +272,8 @@ def get_pdp(
 
     # HTML aur GraphQL parallel — total time ~ ek request jitna
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f_html = pool.submit(fetch_html, hotel_url)
-        f_json = pool.submit(fetch_graphql, domain, payload, gql_headers)
+        f_html = pool.submit(fetch_html, hotel_url, str(hotel_id), site)
+        f_json = pool.submit(fetch_graphql, domain, payload, gql_headers, site)
         html = f_html.result()
         json_parts = f_json.result()
 

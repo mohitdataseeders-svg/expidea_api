@@ -18,6 +18,7 @@ import config
 from schemas import PDPResponse, PLResponse
 from scraper.expedia_pdp import get_pdp
 from scraper.expedia_pl import ScrapeError, get_pl
+from scraper.expedia_region import search_regions
 
 logging.basicConfig(
     level=config.LOG_LEVEL,
@@ -48,7 +49,7 @@ def _error(status: int, message: str, region_id: str) -> JSONResponse:
 
 @app.get("/")
 def health():
-    return {"status": "ok", "service": "expedia-api"}
+    return {"status": "ok", "service": "expedia-api", "domains": list(config.SITES)}
 
 
 @app.get("/pl", response_model=PLResponse)
@@ -63,7 +64,7 @@ async def pl(
     sort: str = Query("RECOMMENDED", description="RECOMMENDED / PRICE_LOW_TO_HIGH / ..."),
     star: Optional[str] = Query(None, description="Star filter, e.g. 50 or 40,50"),
     region_name: Optional[str] = Query(None, description="Optional, e.g. 'New York, New York, United States of America'"),
-    domain: Optional[str] = Query(None, description=f"Expedia domain: {', '.join(config.SITES)}"),
+    domain: Optional[str] = Query(None, description=f"Expedia domain: {', '.join(config.SITES)} ya country code: {', '.join(sorted(config.DOMAIN_ALIASES))}"),
     x_api_key: Optional[str] = Header(None),
 ):
     _check_key(x_api_key)
@@ -108,7 +109,7 @@ async def pdp(
     rooms: int = Query(1, ge=1, le=8),
     children_ages: Optional[str] = Query(None, description="Comma separated ages per room, e.g. 5,9"),
     region_id: Optional[str] = Query(None, description="Optional Expedia regionId"),
-    domain: Optional[str] = Query(None, description=f"Expedia domain: {', '.join(config.SITES)}"),
+    domain: Optional[str] = Query(None, description=f"Expedia domain: {', '.join(config.SITES)} ya country code: {', '.join(sorted(config.DOMAIN_ALIASES))}"),
     x_api_key: Optional[str] = Header(None),
 ):
     _check_key(x_api_key)
@@ -136,3 +137,24 @@ async def pdp(
     except ScrapeError as e:
         log.error("PDP failed: %s", e.message)
         return _pdp_error(e.status, e.message)
+
+
+@app.get("/region")
+async def region(
+    q: str = Query(..., min_length=2, description="City / area name, e.g. New York, London, Menorca"),
+    types: Optional[str] = Query(None, description="Filter, comma separated: CITY,MULTIREGION,NEIGHBORHOOD,AIRPORT,POI,HOTEL"),
+    max_results: int = Query(10, ge=1, le=20),
+    domain: Optional[str] = Query(None, description=f"Expedia domain: {', '.join(config.SITES)} ya country code: {', '.join(sorted(config.DOMAIN_ALIASES))}"),
+    x_api_key: Optional[str] = Header(None),
+):
+    """City ke naam se Expedia regionId (gaiaId) nikalta hai — /pl ke region_id ke liye."""
+    _check_key(x_api_key)
+    type_list = [t.strip() for t in types.split(",") if t.strip()] if types else None
+    log.info("Region request q=%s types=%s", q, type_list)
+    try:
+        result = await run_in_threadpool(search_regions, q, domain, max_results, type_list)
+        return JSONResponse(content=result)
+    except ScrapeError as e:
+        log.error("Region failed: %s", e.message)
+        return JSONResponse(status_code=e.status,
+                            content={"status": e.status, "message": e.message, "query": q, "regions": None})

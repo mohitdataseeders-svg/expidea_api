@@ -2,6 +2,7 @@
 Central config — saari settings .env se aati hain.
 """
 import os
+from typing import Optional
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -59,12 +60,47 @@ USER_AGENT = os.getenv(
     "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
 )
 
-# Domain -> Expedia site context. Naya domain chahiye toh yahan add karo.
+# Domain -> Expedia site context. Key = domain suffix (https://www.expedia.<key>).
+# Values har site ke page se liye hain (14 Dec 2026). Naya domain chahiye toh yahan add karo.
+# geo = scrape.do geoCode (sirf tab use hota hai jab SCRAPEDO_GEO_PER_DOMAIN=true)
 SITES = {
-    "co.uk": {"siteId": 3,  "tpid": 3,  "eapid": 0, "locale": "en_GB", "currency": "GBP"},
-    "co.in": {"siteId": 27, "tpid": 27, "eapid": 0, "locale": "en_GB", "currency": "INR"},
-    "com":   {"siteId": 1,  "tpid": 1,  "eapid": 0, "locale": "en_US", "currency": "USD"},
+    "com":    {"siteId": 1,  "tpid": 1,  "eapid": 0, "locale": "en_US", "currency": "USD", "geo": "us"},
+    "co.uk":  {"siteId": 3,  "tpid": 3,  "eapid": 0, "locale": "en_GB", "currency": "GBP", "geo": "gb"},
+    "de":     {"siteId": 6,  "tpid": 6,  "eapid": 0, "locale": "de_DE", "currency": "EUR", "geo": "de"},
+    "es":     {"siteId": 9,  "tpid": 9,  "eapid": 0, "locale": "es_ES", "currency": "EUR", "geo": "es"},
+    "mx":     {"siteId": 12, "tpid": 12, "eapid": 0, "locale": "es_MX", "currency": "MXN", "geo": "mx"},
+    "com.hk": {"siteId": 18, "tpid": 18, "eapid": 0, "locale": "zh_HK", "currency": "HKD", "geo": "hk"},
+    "com.au": {"siteId": 25, "tpid": 25, "eapid": 0, "locale": "en_AU", "currency": "AUD", "geo": "au"},
+    "co.in":  {"siteId": 27, "tpid": 27, "eapid": 0, "locale": "en_GB", "currency": "INR", "geo": "in"},
+    "co.id":  {"siteId": 61, "tpid": 61, "eapid": 0, "locale": "id_ID", "currency": "IDR", "geo": "id"},
+    "sa":     {"siteId": 77, "tpid": 77, "eapid": 0, "locale": "ar_AE", "currency": "SAR", "geo": "sa"},
 }
+
+# Client country code bhi bhej sakta hai: domain=au, domain=hk, domain=us ...
+DOMAIN_ALIASES = {
+    "us": "com", "uk": "co.uk", "gb": "co.uk", "in": "co.in",
+    "au": "com.au", "hk": "com.hk", "id": "co.id",
+    "mx": "mx", "es": "es", "de": "de", "sa": "sa",
+}
+
+# true = har domain ke liye usi country ka scrape.do proxy (SITES ka "geo")
+SCRAPEDO_GEO_PER_DOMAIN = _bool("SCRAPEDO_GEO_PER_DOMAIN", False)
+
+
+def resolve_domain(domain: Optional[str]) -> tuple:
+    """'co.uk' / 'uk' / 'www.expedia.co.uk' / '.co.uk' -> ('co.uk', site). Galat ho toh ValueError."""
+    d = (domain or DEFAULT_DOMAIN).strip().lower()
+    for prefix in ("https://", "http://", "www.", "expedia."):
+        if d.startswith(prefix):
+            d = d[len(prefix):]
+    d = d.strip("./")
+    d = DOMAIN_ALIASES.get(d, d)
+    if d not in SITES:
+        raise ValueError(
+            f"Unsupported domain '{domain}'. Allowed: {', '.join(SITES)} "
+            f"(or country codes: {', '.join(sorted(DOMAIN_ALIASES))})"
+        )
+    return d, SITES[d]
 
 # ---------------- API ----------------
 # Agar set hai toh har request mein header `x-api-key` chahiye. Local test ke liye blank rakho.
