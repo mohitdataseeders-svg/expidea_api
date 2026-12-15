@@ -6,11 +6,13 @@ Local run:
 Docs:
     http://127.0.0.1:8000/docs
 """
+import hmac
 import logging
+import os
 from datetime import date
 from typing import Optional
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
@@ -29,7 +31,35 @@ log = logging.getLogger("expedia.api")
 app = FastAPI(title="TDS Expedia API", version="0.1.0")
 
 
+# ───────────── Bastion lock: sirf Bastion gateway hi is API ko hit kar sake ─────────────
+# Render env me set karo:  INTERNAL_SECRET = <lambi random string>
+# Same string Bastion admin > APIs > Expedia > "Internal secret" me daalo.
+# INTERNAL_SECRET khali ho to lock OFF rehta hai (local testing ke liye).
+INTERNAL_SECRET = os.getenv("INTERNAL_SECRET", "")
+OPEN_PATHS = {"/"}   # health check ke liye khula
+
+
+@app.middleware("http")
+async def only_bastion(request: Request, call_next):
+    """Bina X-Internal-Secret header ke koi bhi request 401. Ye header sirf Bastion gateway bhejta hai."""
+    if INTERNAL_SECRET and request.url.path not in OPEN_PATHS:
+        sent = request.headers.get("x-internal-secret", "")
+        if not hmac.compare_digest(sent, INTERNAL_SECRET):
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "status": 401,
+                    "message": "Direct access not allowed. Use the TDS API gateway with your X-API-Key.",
+                },
+            )
+    return await call_next(request)
+
+
 def _check_key(x_api_key: Optional[str]):
+    # Bastion lock ON ho to key Bastion check karta hai (gateway client ki key aage nahi bhejta),
+    # isliye purana API_KEY check sirf tab chalega jab lock OFF ho.
+    if INTERNAL_SECRET:
+        return
     if config.API_KEY and x_api_key != config.API_KEY:
         raise HTTPException(status_code=401, detail="Invalid or missing x-api-key")
 
