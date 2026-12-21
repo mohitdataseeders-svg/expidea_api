@@ -255,54 +255,36 @@ def _scrapedo_params(
 # Datafuel request
 # --------------------------------------------------------------------------- #
 
-def _datafuel_post(target: str, payload: list[dict]) -> dict:
+def _datafuel_post(target: str, payload: list[dict], site: Optional[dict] = None) -> dict:
+    body = {
+        "type": "unlocker",
+        "proxy_type": config.DATAFUEL_PROXY_TYPE,
+        "attributes": {
+            "url": target,
+            "method": "POST",
+            "js_rendering": False,
+            "content_type": "application/json",
+            "body": json.dumps(payload),
+        },
+    }
+    if site and site.get("geo"):
+        body["proxy_country"] = site["geo"].upper()   # e.g. "gb" -> "GB"
 
     resp = requests.post(
         config.DATAFUEL_URL,
-        headers={
-            "X-API-Key": config.DATAFUEL_API_KEY,
-            "Content-Type": "application/json"
-        },
-        json={
-            "type": "unlocker",
-            "attributes": {
-                "url": target,
-                "method": "POST",
-                "js_rendering": True,
-                "content_type": "application/json",
-                "body": json.dumps(payload),
-            },
-        },
+        headers={"X-API-Key": config.DATAFUEL_API_KEY, "Content-Type": "application/json"},
+        json=body,
         timeout=config.REQUEST_TIMEOUT,
     )
-
     if resp.status_code != 200:
-        raise ScrapeError(
-            f"Datafuel HTTP {resp.status_code}: {resp.text[:200]}"
-        )
-
-    try:
-        data = resp.json()
-    except ValueError:
-        raise ScrapeError(
-            f"Datafuel returned non-JSON response: {resp.text[:200]}"
-        )
-
-    if (
-        data.get("status") != "completed"
-        or data.get("status_code") != 200
-    ):
-        raise ScrapeError(
-            f"Datafuel task failed: {json.dumps(data)[:300]}"
-        )
-
-    # Datafuel target response is inside result.data
-    body = (data.get("result") or {}).get("data")
-
-    if body is None:
+        raise ScrapeError(f"Datafuel HTTP {resp.status_code}: {resp.text[:200]}")
+    data = resp.json()
+    if data.get("status") != "completed" or data.get("status_code") != 200:
+        raise ScrapeError(f"Datafuel task failed: {json.dumps(data)[:300]}")
+    body_result = (data.get("result") or {}).get("data")
+    if body_result is None:
         raise ScrapeError("Datafuel response me result.data missing")
-
-    return _extract(body)
+    return _extract(body_result)
 
 
 # --------------------------------------------------------------------------- #
@@ -395,7 +377,7 @@ def fetch_pl_raw(
             provider = "datafuel" if want_datafuel else "scrapedo"
 
             if want_datafuel:
-                result = _datafuel_post(target, payload)
+                result = _datafuel_post(target, payload, site)
 
             else:
                 result = _scrapedo_post(

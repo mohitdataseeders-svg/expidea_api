@@ -31,7 +31,7 @@ EXPEDIA_COOKIE = os.getenv("EXPEDIA_COOKIE", "")
 # SearchResultsAndFilters persisted query hash (Expedia update kare toh yahan badlo)
 PL_QUERY_HASH = os.getenv(
     "PL_QUERY_HASH",
-    "565b8893e33b288cc9c9c6e7504549793b8f8706279eb2f4687408c65a9ca086",
+    "4b5654e527750771746a16603d6c9f5685c2071041f84461359fe4d2ab257164",
 )
 # PDP (hotel page) persisted query hashes — site se 7 Dec 2026 ko capture kiye
 PDP_ANCILLARY_HASH = os.getenv(
