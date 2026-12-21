@@ -268,7 +268,7 @@ def _datafuel_post(target: str, payload: list[dict]) -> dict:
             "attributes": {
                 "url": target,
                 "method": "POST",
-                "js_rendering": False,
+                "js_rendering": True,
                 "content_type": "application/json",
                 "body": json.dumps(payload),
             },
