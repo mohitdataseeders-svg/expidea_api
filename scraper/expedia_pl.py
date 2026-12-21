@@ -1,9 +1,16 @@
+
 """
 Expedia PL (Listing page) scraper.
 
-GraphQL operation: SearchResultsAndFilters  (endpoint: https://www.expedia.<domain>/graphql)
-Request scrape.do ke through jati hai. Ek call = ek page (default 100 hotels).
+GraphQL operation: SearchResultsAndFilters
+Endpoint: https://www.expedia.<domain>/graphql
+
+Primary provider: Datafuel
+Fallback provider: Scrape.do
+
+One call = one page (default 100 hotels).
 """
+
 import json
 import logging
 import math
@@ -30,8 +37,13 @@ class ScrapeError(Exception):
 # --------------------------------------------------------------------------- #
 # Request builders
 # --------------------------------------------------------------------------- #
+
 def _date_obj(d: date) -> dict:
-    return {"year": d.year, "month": d.month, "day": d.day}
+    return {
+        "year": d.year,
+        "month": d.month,
+        "day": d.day
+    }
 
 
 def build_payload(
@@ -47,20 +59,28 @@ def build_payload(
     star: Optional[str],
     region_name: Optional[str],
 ) -> list[dict]:
+
     starting_index = (page - 1) * config.PROPERTIES_PER_PAGE
 
     selections = [
         {"id": "searchId", "value": str(uuid.uuid4())},
         {"id": "sort", "value": sort},
     ]
+
     if star:
-        # Multiple star values comma se: "40,50"
+        # Multiple star values comma separated: "40,50"
         for s in str(star).split(","):
             if s.strip():
-                selections.append({"id": "star", "value": s.strip()})
+                selections.append({
+                    "id": "star",
+                    "value": s.strip()
+                })
 
     room_list = [
-        {"adults": adults, "children": [{"age": a} for a in children_ages]}
+        {
+            "adults": adults,
+            "children": [{"age": a} for a in children_ages]
+        }
         for _ in range(rooms)
     ]
 
@@ -76,7 +96,10 @@ def build_payload(
                 "tpid": site["tpid"],
                 "currency": site["currency"],
                 "device": {"type": "DESKTOP"},
-                "identity": {"duaid": str(uuid.uuid4()), "authState": "ANONYMOUS"},
+                "identity": {
+                    "duaid": str(uuid.uuid4()),
+                    "authState": "ANONYMOUS"
+                },
                 "privacyTrackingState": "CAN_TRACK",
             },
             "criteria": {
@@ -98,31 +121,59 @@ def build_payload(
                     "selections": selections,
                     "booleans": [],
                     "counts": [
-                        {"id": "resultsStartingIndex", "value": starting_index},
-                        {"id": "resultsSize", "value": config.PROPERTIES_PER_PAGE},
+                        {
+                            "id": "resultsStartingIndex",
+                            "value": starting_index
+                        },
+                        {
+                            "id": "resultsSize",
+                            "value": config.PROPERTIES_PER_PAGE
+                        },
                     ],
                 },
             },
             "shoppingContext": {
-                "queryTriggeredBy": "NEXT_PAGINATION" if page > 1 else "FILTER_SIDEBAR_FILTER_INTERACTION",
+                "queryTriggeredBy": (
+                    "NEXT_PAGINATION"
+                    if page > 1
+                    else "FILTER_SIDEBAR_FILTER_INTERACTION"
+                ),
                 "typeaheadCollationId": None,
             },
             "searchResultsView": "LIST",
         },
         "extensions": {
-            "persistedQuery": {"version": 1, "sha256Hash": config.PL_QUERY_HASH},
+            "persistedQuery": {
+                "version": 1,
+                "sha256Hash": config.PL_QUERY_HASH
+            },
         },
     }]
 
 
-def build_headers(domain: str, region_id: str, check_in: date, check_out: date,
-                  adults: int, rooms: int, sort: str, region_name: Optional[str]) -> dict:
+def build_headers(
+    domain: str,
+    region_id: str,
+    check_in: date,
+    check_out: date,
+    adults: int,
+    rooms: int,
+    sort: str,
+    region_name: Optional[str]
+) -> dict:
+
     base = f"https://www.expedia.{domain}"
+
     referer = (
         f"{base}/Hotel-Search?destination={quote_plus(region_name or '')}"
-        f"&startDate={check_in.isoformat()}&endDate={check_out.isoformat()}"
-        f"&adults={adults}&rooms={rooms}&regionId={region_id}&sort={sort}"
+        f"&startDate={check_in.isoformat()}"
+        f"&endDate={check_out.isoformat()}"
+        f"&adults={adults}"
+        f"&rooms={rooms}"
+        f"&regionId={region_id}"
+        f"&sort={sort}"
     )
+
     headers = {
         "accept": "application/json, multipart/mixed",
         "accept-language": "en-US,en;q=0.9",
@@ -139,82 +190,256 @@ def build_headers(domain: str, region_id: str, check_in: date, check_out: date,
         "x-parent-brand-id": "expedia",
         "x-product-line": "lodging",
     }
+
     if config.EXPEDIA_COOKIE:
         headers["cookie"] = config.EXPEDIA_COOKIE
+
     return headers
 
 
 # --------------------------------------------------------------------------- #
-# Fetch
+# Response extraction
 # --------------------------------------------------------------------------- #
-def _scrapedo_params(target_url: str, site: Optional[dict] = None) -> dict:
-    params = {"token": config.SCRAPEDO_TOKEN, "url": target_url}
-    if config.SCRAPEDO_SUPER:
-        params["super"] = "true"
-    if config.SCRAPEDO_CUSTOM_HEADERS:
-        params["customHeaders"] = "true"
-    if config.SCRAPEDO_GEO_PER_DOMAIN and site and site.get("geo"):
-        params["geoCode"] = site["geo"]
-    elif config.SCRAPEDO_GEO_CODE:
-        params["geoCode"] = config.SCRAPEDO_GEO_CODE
-    return params
-
 
 def _extract(body) -> dict:
     """Expedia array response se pehla element nikaal ke validate karta hai."""
+
     item = body[0] if isinstance(body, list) and body else body
+
     if not isinstance(item, dict):
         raise ScrapeError("Unexpected response shape from Expedia")
+
     if item.get("errors") and not item.get("data"):
-        raise ScrapeError(f"Expedia GraphQL error: {json.dumps(item['errors'])[:300]}")
+        raise ScrapeError(
+            f"Expedia GraphQL error: {json.dumps(item['errors'])[:300]}"
+        )
+
     ps = (item.get("data") or {}).get("propertySearch")
+
     if not ps:
         raise ScrapeError("propertySearch missing in Expedia response")
+
     return item
 
 
-def fetch_pl_raw(domain: str, payload: list[dict], headers: dict, site: Optional[dict] = None) -> dict:
+# --------------------------------------------------------------------------- #
+# Scrape.do parameters
+# --------------------------------------------------------------------------- #
+
+def _scrapedo_params(
+    target_url: str,
+    site: Optional[dict] = None
+) -> dict:
+
+    params = {
+        "token": config.SCRAPEDO_TOKEN,
+        "url": target_url
+    }
+
+    if config.SCRAPEDO_SUPER:
+        params["super"] = "true"
+
+    if config.SCRAPEDO_CUSTOM_HEADERS:
+        params["customHeaders"] = "true"
+
+    if config.SCRAPEDO_GEO_PER_DOMAIN and site and site.get("geo"):
+        params["geoCode"] = site["geo"]
+
+    elif config.SCRAPEDO_GEO_CODE:
+        params["geoCode"] = config.SCRAPEDO_GEO_CODE
+
+    return params
+
+
+# --------------------------------------------------------------------------- #
+# Datafuel request
+# --------------------------------------------------------------------------- #
+
+def _datafuel_post(target: str, payload: list[dict]) -> dict:
+
+    resp = requests.post(
+        config.DATAFUEL_URL,
+        headers={
+            "X-API-Key": config.DATAFUEL_API_KEY,
+            "Content-Type": "application/json"
+        },
+        json={
+            "type": "unlocker",
+            "attributes": {
+                "url": target,
+                "method": "POST",
+                "js_rendering": False,
+                "content_type": "application/json",
+                "body": json.dumps(payload),
+            },
+        },
+        timeout=config.REQUEST_TIMEOUT,
+    )
+
+    if resp.status_code != 200:
+        raise ScrapeError(
+            f"Datafuel HTTP {resp.status_code}: {resp.text[:200]}"
+        )
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise ScrapeError(
+            f"Datafuel returned non-JSON response: {resp.text[:200]}"
+        )
+
+    if (
+        data.get("status") != "completed"
+        or data.get("status_code") != 200
+    ):
+        raise ScrapeError(
+            f"Datafuel task failed: {json.dumps(data)[:300]}"
+        )
+
+    # Datafuel target response is inside result.data
+    body = (data.get("result") or {}).get("data")
+
+    if body is None:
+        raise ScrapeError("Datafuel response me result.data missing")
+
+    return _extract(body)
+
+
+# --------------------------------------------------------------------------- #
+# Scrape.do request
+# --------------------------------------------------------------------------- #
+
+def _scrapedo_post(
+    target: str,
+    payload: list[dict],
+    headers: dict,
+    site: Optional[dict]
+) -> dict:
+
     if not config.SCRAPEDO_TOKEN:
-        raise ScrapeError("SCRAPEDO_TOKEN .env mein set nahi hai", 500)
+        raise ScrapeError(
+            "SCRAPEDO_TOKEN .env mein set nahi hai",
+            500
+        )
+
+    resp = requests.post(
+        config.SCRAPEDO_URL,
+        params=_scrapedo_params(target, site),
+        headers=headers,
+        json=payload,
+        timeout=config.REQUEST_TIMEOUT,
+    )
+
+    if resp.status_code != 200:
+        raise ScrapeError(
+            f"Scrape.do HTTP {resp.status_code}: {resp.text[:200]}"
+        )
+
+    try:
+        return _extract(resp.json())
+
+    except ValueError:
+        raise ScrapeError(
+            f"Non-JSON response (probably blocked): {resp.text[:200]}"
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Fetch PL raw response
+# --------------------------------------------------------------------------- #
+
+def fetch_pl_raw(
+    domain: str,
+    payload: list[dict],
+    headers: dict,
+    site: Optional[dict] = None
+) -> dict:
 
     target = f"https://www.expedia.{domain}/graphql"
+
+    # Provider selection
+    want_datafuel = (
+        config.PL_PROVIDER == "datafuel"
+        and bool(config.DATAFUEL_API_KEY)
+    )
+
+    want_scrapedo = (
+        config.PL_PROVIDER == "scrapedo"
+        and bool(config.SCRAPEDO_TOKEN)
+    )
+
+    # Automatic key-based selection if preferred provider unavailable
+    if not want_datafuel and not want_scrapedo:
+
+        want_datafuel = bool(config.DATAFUEL_API_KEY)
+
+        want_scrapedo = (
+            not want_datafuel
+            and bool(config.SCRAPEDO_TOKEN)
+        )
+
+    if not want_datafuel and not want_scrapedo:
+        raise ScrapeError(
+            "Na DATAFUEL_API_KEY na SCRAPEDO_TOKEN set hai .env mein",
+            500
+        )
+
     last_err = "unknown error"
 
     for attempt in range(1, config.MAX_RETRIES + 1):
-        t0 = time.time()
-        try:
-            resp = requests.post(
-                config.SCRAPEDO_URL,
-                params=_scrapedo_params(target, site),
-                headers=headers,
-                json=payload,
-                timeout=config.REQUEST_TIMEOUT,
-            )
-            took = round(time.time() - t0, 2)
-            log.info("PL attempt %s -> HTTP %s in %ss (%s bytes)",
-                     attempt, resp.status_code, took, len(resp.content))
 
-            if resp.status_code != 200:
-                last_err = f"HTTP {resp.status_code}: {resp.text[:200]}"
+        t0 = time.time()
+
+        try:
+
+            provider = "datafuel" if want_datafuel else "scrapedo"
+
+            if want_datafuel:
+                result = _datafuel_post(target, payload)
+
             else:
-                try:
-                    return _extract(resp.json())
-                except ValueError:
-                    last_err = f"Non-JSON response (probably blocked): {resp.text[:200]}"
+                result = _scrapedo_post(
+                    target,
+                    payload,
+                    headers,
+                    site
+                )
+
+            took = round(time.time() - t0, 2)
+
+            log.info(
+                "PL attempt %s (%s) -> OK in %ss",
+                attempt,
+                provider,
+                took
+            )
+
+            return result
 
         except ScrapeError as e:
             last_err = e.message
+
         except requests.RequestException as e:
             last_err = f"Request failed: {e}"
-        log.warning("PL attempt %s failed: %s", attempt, last_err)
+
+        log.warning(
+            "PL attempt %s failed: %s",
+            attempt,
+            last_err
+        )
+
         time.sleep(min(2 * attempt, 6))
 
-    raise ScrapeError(f"All {config.MAX_RETRIES} attempts failed. Last error: {last_err}")
+    raise ScrapeError(
+        f"All {config.MAX_RETRIES} attempts failed. "
+        f"Last error: {last_err}"
+    )
 
 
 # --------------------------------------------------------------------------- #
 # Public function — main.py isko call karta hai
 # --------------------------------------------------------------------------- #
+
 def get_pl(
     region_id: str,
     check_in: date,
@@ -228,19 +453,49 @@ def get_pl(
     region_name: Optional[str] = None,
     domain: Optional[str] = None,
 ) -> dict:
+
     try:
         domain, site = config.resolve_domain(domain)
+
     except ValueError as e:
         raise ScrapeError(str(e), 400)
 
-    payload = build_payload(site, region_id, check_in, check_out, adults, rooms,
-                            children_ages or [], page, sort, star, region_name)
-    headers = build_headers(domain, region_id, check_in, check_out, adults, rooms, sort, region_name)
+    payload = build_payload(
+        site,
+        region_id,
+        check_in,
+        check_out,
+        adults,
+        rooms,
+        children_ages or [],
+        page,
+        sort,
+        star,
+        region_name
+    )
 
-    hotels = fetch_pl_raw(domain, payload, headers, site)
+    headers = build_headers(
+        domain,
+        region_id,
+        check_in,
+        check_out,
+        adults,
+        rooms,
+        sort,
+        region_name
+    )
+
+    hotels = fetch_pl_raw(
+        domain,
+        payload,
+        headers,
+        site
+    )
 
     summary = hotels["data"]["propertySearch"].get("summary") or {}
+
     total = int(summary.get("matchedPropertiesSize") or 0)
+
     per_page = config.PROPERTIES_PER_PAGE
 
     return {
@@ -249,7 +504,7 @@ def get_pl(
         "regionId": str(region_id),
         "hotels": hotels,
         "pagination_info": {
-            "currect_pages": page,          # spelling client ke sample jaisa hi rakha hai
+            "currect_pages": page,
             "total_pages": math.ceil(total / per_page) if total else 0,
             "total_properties": total,
             "properties_per_page": per_page,
