@@ -204,22 +204,26 @@ def build_headers(
 # --------------------------------------------------------------------------- #
 
 def _extract(body) -> dict:
-    """Expedia array response se pehla element nikaal ke validate karta hai."""
+    """Expedia response ko normalize karke validate karta hai — string, list ya dict teeno handle karta hai."""
+
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except json.JSONDecodeError:
+            raise ScrapeError(f"Non-JSON text response: {body[:300]}")
 
     item = body[0] if isinstance(body, list) and body else body
 
     if not isinstance(item, dict):
-        raise ScrapeError("Unexpected response shape from Expedia")
+        raise ScrapeError(f"Unexpected response shape from Expedia: {str(body)[:300]}")
 
     if item.get("errors") and not item.get("data"):
-        raise ScrapeError(
-            f"Expedia GraphQL error: {json.dumps(item['errors'])[:300]}"
-        )
+        raise ScrapeError(f"Expedia GraphQL error: {json.dumps(item['errors'])[:300]}")
 
     ps = (item.get("data") or {}).get("propertySearch")
 
     if not ps:
-        raise ScrapeError("propertySearch missing in Expedia response")
+        raise ScrapeError(f"propertySearch missing in Expedia response: {str(item)[:300]}")
 
     return item
 
