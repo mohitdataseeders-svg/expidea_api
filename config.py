@@ -117,3 +117,6 @@ PL_PROVIDER = os.getenv("PL_PROVIDER", "datafuel").strip().lower()
 # PL ke liye provider: "datafuel" (default, sasta) ya "scrapedo"
 # jiski key available ho, agar yeh wala na mile to automatically dusra try hoga
 PL_PROVIDER = os.getenv("PL_PROVIDER", "datafuel").strip().lower()
+
+
+PDP_PROVIDER = os.getenv("PDP_PROVIDER", "datafuel").strip().lower()

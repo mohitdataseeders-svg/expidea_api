@@ -23,7 +23,7 @@ from typing import Optional
 import requests
 
 import config
-from scraper.expedia_pl import ScrapeError, _scrapedo_params
+from scraper.expedia_pl import ScrapeError, _scrapedo_params, _extract
 
 log = logging.getLogger("expedia.pdp")
 
@@ -141,16 +141,16 @@ def build_graphql_payload(site: dict, hotel_id: str, check_in: date, check_out: 
     ]
 
 
-def build_graphql_headers(domain: str, hotel_url: str) -> dict:
+def build_graphql_headers(domain: str, hotel_url: str, site: Optional[dict] = None) -> dict:
+    locale_lang = site["locale"].replace("_", "-") if site else "en-US"
     headers = {
         "accept": "application/json, multipart/mixed",
-        "accept-language": "en-US,en;q=0.9",
+        "accept-language": f"{locale_lang},en;q=0.9",
         "client-info": config.PDP_CLIENT_INFO,
         "content-type": "application/json",
         "ctx-view-id": str(uuid.uuid4()),
         "origin": f"https://www.expedia.{domain}",
         "referer": hotel_url,
-        "user-agent": config.USER_AGENT,
         "x-apollo-operation-name": ",".join(OP_ORDER),
         "x-apollo-operation-type": "query,query,query",
         "x-hcom-origin-id": "page.Hotels.Infosite.Information,H,30",
@@ -164,16 +164,54 @@ def build_graphql_headers(domain: str, hotel_url: str) -> dict:
     return headers
 
 
-def build_html_headers() -> dict:
+def build_html_headers(site: Optional[dict] = None) -> dict:
+    locale_lang = site["locale"].replace("_", "-") if site else "en-US"
     headers = {
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "accept-language": "en-US,en;q=0.9",
-        "user-agent": config.USER_AGENT,
+        "accept-language": f"{locale_lang},en;q=0.9",
         "upgrade-insecure-requests": "1",
     }
     if config.EXPEDIA_COOKIE:
         headers["cookie"] = config.EXPEDIA_COOKIE
     return headers
+
+def _datafuel_request(url: str, method: str, body_str: Optional[str], headers: dict,
+                      site: Optional[dict], result_format: str = "json"):
+    attrs = {
+        "url": url,
+        "method": method,
+        "js_rendering": False,
+        "headers": headers,
+        "user_agent_type": "chrome",
+        "result_format": result_format,
+    }
+    if body_str is not None:
+        attrs["body"] = body_str
+        attrs["content_type"] = "application/json"
+
+    payload = {"type": "unlocker", "proxy_type": config.DATAFUEL_PROXY_TYPE, "attributes": attrs}
+    if site and site.get("geo"):
+        payload["proxy_country"] = site["geo"].upper()
+
+    resp = requests.post(
+        config.DATAFUEL_URL,
+        headers={"X-API-Key": config.DATAFUEL_API_KEY, "Content-Type": "application/json"},
+        json=payload,
+        timeout=config.REQUEST_TIMEOUT,
+    )
+    if resp.status_code != 200:
+        raise ScrapeError(f"Datafuel HTTP {resp.status_code}: {resp.text[:200]}")
+    data = resp.json()
+    if data.get("status") != "completed" or data.get("status_code") != 200:
+        raise ScrapeError(f"Datafuel task failed: {json.dumps(data)[:300]}")
+    result = (data.get("result") or {}).get("data")
+    if result is None:
+        raise ScrapeError("Datafuel response me result.data missing")
+    return result
+
+
+def _use_datafuel() -> bool:
+    return config.PDP_PROVIDER == "datafuel" and bool(config.DATAFUEL_API_KEY)
 
 
 # --------------------------------------------------------------------------- #
@@ -198,17 +236,23 @@ def _with_retries(name: str, fn):
 
 def fetch_html(hotel_url: str, hotel_id: str = "", site: Optional[dict] = None) -> str:
     def once():
-        resp = requests.get(
-            config.SCRAPEDO_URL,
-            params=_scrapedo_params(hotel_url, site),
-            headers=build_html_headers(),
-            timeout=config.REQUEST_TIMEOUT,
-        )
-        if resp.status_code != 200:
-            raise ScrapeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
-        html = resp.text
-        # Asli hotel page mein Apollo state + hotel id hota hai; block/captcha page mein nahi.
-        # (URL ka last part domain ke hisaab se badalta hai: .de par "Hotel-Beschreibung", isliye wo check nahi karte)
+        if _use_datafuel():
+            html = _datafuel_request(hotel_url, "GET", None, build_html_headers(site), site, result_format="html")
+            if not isinstance(html, str):
+                raise ScrapeError(f"Unexpected HTML response shape: {str(html)[:200]}")
+        else:
+            if not config.SCRAPEDO_TOKEN:
+                raise ScrapeError("SCRAPEDO_TOKEN .env mein set nahi hai", 500)
+            resp = requests.get(
+                config.SCRAPEDO_URL,
+                params=_scrapedo_params(hotel_url, site),
+                headers=build_html_headers(site),
+                timeout=config.REQUEST_TIMEOUT,
+            )
+            if resp.status_code != 200:
+                raise ScrapeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+            html = resp.text
+
         if "__APOLLO_STATE__" not in html or (hotel_id and f".h{hotel_id}." not in html):
             raise ScrapeError(f"Not a hotel page (probably blocked), {len(html)} chars")
         return html
@@ -220,19 +264,31 @@ def fetch_graphql(domain: str, payload: list[dict], headers: dict, site: Optiona
     target = f"https://www.expedia.{domain}/graphql"
 
     def once():
-        resp = requests.post(
-            config.SCRAPEDO_URL,
-            params=_scrapedo_params(target, site),
-            headers=headers,
-            json=payload,
-            timeout=config.REQUEST_TIMEOUT,
-        )
-        if resp.status_code != 200:
-            raise ScrapeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
-        try:
-            body = resp.json()
-        except ValueError:
-            raise ScrapeError(f"Non-JSON response (probably blocked): {resp.text[:200]}")
+        if _use_datafuel():
+            body = _datafuel_request(target, "POST", json.dumps(payload), headers, site)
+        else:
+            if not config.SCRAPEDO_TOKEN:
+                raise ScrapeError("SCRAPEDO_TOKEN .env mein set nahi hai", 500)
+            resp = requests.post(
+                config.SCRAPEDO_URL,
+                params=_scrapedo_params(target, site),
+                headers=headers,
+                json=payload,
+                timeout=config.REQUEST_TIMEOUT,
+            )
+            if resp.status_code != 200:
+                raise ScrapeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+            try:
+                body = resp.json()
+            except ValueError:
+                raise ScrapeError(f"Non-JSON response (probably blocked): {resp.text[:200]}")
+
+        if isinstance(body, str):
+            try:
+                body = json.loads(body)
+            except json.JSONDecodeError:
+                raise ScrapeError(f"Non-JSON text response: {body[:300]}")
+
         if not isinstance(body, list) or len(body) != len(OP_ORDER):
             raise ScrapeError(f"Expected {len(OP_ORDER)} GraphQL results, got: {str(body)[:200]}")
         for name, item in zip(OP_ORDER, body):
@@ -257,9 +313,7 @@ def get_pdp(
     region_id: Optional[str] = None,
     domain: Optional[str] = None,
 ) -> dict:
-    if not config.SCRAPEDO_TOKEN:
-        raise ScrapeError("SCRAPEDO_TOKEN .env mein set nahi hai", 500)
-
+    # purani "if not config.SCRAPEDO_TOKEN: raise" line hata di — ab provider fetch_html/fetch_graphql ke andar decide hota hai
     try:
         domain, site = config.resolve_domain(domain)
     except ValueError as e:
@@ -268,9 +322,8 @@ def get_pdp(
     ages = children_ages or []
     hotel_url = build_hotel_url(domain, hotel_id, check_in, check_out, adults, rooms, ages)
     payload = build_graphql_payload(site, hotel_id, check_in, check_out, adults, rooms, ages, region_id)
-    gql_headers = build_graphql_headers(domain, hotel_url)
+    gql_headers = build_graphql_headers(domain, hotel_url, site)   # <-- site add hua
 
-    # HTML aur GraphQL parallel — total time ~ ek request jitna
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_html = pool.submit(fetch_html, hotel_url, str(hotel_id), site)
         f_json = pool.submit(fetch_graphql, domain, payload, gql_headers, site)
