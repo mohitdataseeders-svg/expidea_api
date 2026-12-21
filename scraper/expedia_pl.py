@@ -255,7 +255,7 @@ def _scrapedo_params(
 # Datafuel request
 # --------------------------------------------------------------------------- #
 
-def _datafuel_post(target: str, payload: list[dict], site: Optional[dict] = None) -> dict:
+def _datafuel_post(target: str, payload: list[dict], headers: dict, site: Optional[dict] = None) -> dict:
     body = {
         "type": "unlocker",
         "proxy_type": config.DATAFUEL_PROXY_TYPE,
@@ -265,10 +265,12 @@ def _datafuel_post(target: str, payload: list[dict], site: Optional[dict] = None
             "js_rendering": False,
             "content_type": "application/json",
             "body": json.dumps(payload),
+            "headers": headers,
+            "user_agent_type": "chrome",
         },
     }
     if site and site.get("geo"):
-        body["proxy_country"] = site["geo"].upper()   # e.g. "gb" -> "GB"
+        body["proxy_country"] = site["geo"].upper()
 
     resp = requests.post(
         config.DATAFUEL_URL,
@@ -376,16 +378,7 @@ def fetch_pl_raw(
 
             provider = "datafuel" if want_datafuel else "scrapedo"
 
-            if want_datafuel:
-                result = _datafuel_post(target, payload, site)
-
-            else:
-                result = _scrapedo_post(
-                    target,
-                    payload,
-                    headers,
-                    site
-                )
+            result = _datafuel_post(target, payload, headers, site) if want_datafuel else _scrapedo_post(target,payload,headers, site)
 
             took = round(time.time() - t0, 2)
 
