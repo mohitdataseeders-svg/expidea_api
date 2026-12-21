@@ -111,6 +111,8 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 # ---------------- Datafuel ----------------
 DATAFUEL_API_KEY = os.getenv("DATAFUEL_API_KEY", "")
 DATAFUEL_URL = os.getenv("DATAFUEL_URL", "https://scraping-api.datafuel.ai/api/v1/task")
+DATAFUEL_PROXY_TYPE = os.getenv("DATAFUEL_PROXY_TYPE", "Premium")   # <-- yeh line missing thi
+PL_PROVIDER = os.getenv("PL_PROVIDER", "datafuel").strip().lower()
 
 # PL ke liye provider: "datafuel" (default, sasta) ya "scrapedo"
 # jiski key available ho, agar yeh wala na mile to automatically dusra try hoga
