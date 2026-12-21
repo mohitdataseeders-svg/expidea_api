@@ -153,6 +153,7 @@ def build_payload(
 
 def build_headers(
     domain: str,
+    site: dict,
     region_id: str,
     check_in: date,
     check_out: date,
@@ -174,15 +175,16 @@ def build_headers(
         f"&sort={sort}"
     )
 
+    locale_lang = site["locale"].replace("_", "-")  # e.g. en_GB -> en-GB
+
     headers = {
         "accept": "application/json, multipart/mixed",
-        "accept-language": "en-US,en;q=0.9",
+        "accept-language": f"{locale_lang},en;q=0.9",
         "client-info": config.CLIENT_INFO,
         "content-type": "application/json",
         "ctx-view-id": str(uuid.uuid4()),
         "origin": base,
         "referer": referer,
-        "user-agent": config.USER_AGENT,
         "x-apollo-operation-name": "SearchResultsAndFilters",
         "x-apollo-operation-type": "query",
         "x-hcom-origin-id": "page.Hotel-Search,H,20",
@@ -451,6 +453,7 @@ def get_pl(
 
     headers = build_headers(
         domain,
+        site,
         region_id,
         check_in,
         check_out,
