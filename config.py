@@ -120,3 +120,6 @@ PL_PROVIDER = os.getenv("PL_PROVIDER", "datafuel").strip().lower()
 
 
 PDP_PROVIDER = os.getenv("PDP_PROVIDER", "datafuel").strip().lower()
+
+
+DATAFUEL_JS_RENDERING_PL = _bool("DATAFUEL_JS_RENDERING_PL", False)
